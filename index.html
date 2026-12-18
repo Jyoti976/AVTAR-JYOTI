@@ -1,167 +1,539 @@
 <!DOCTYPE html>
-<html lang='hi'>
+<html lang="hi">
 <head>
-<meta charset='UTF-8'>
-<meta name='viewport' content='width=device-width, initial-scale=1'>
-<title>ज्योति अवतार</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Avatar Jyoti</title>
+
 <style>
-  body { font-family: sans-serif; text-align: center; margin: 0; padding: 16px; background: #f5f0ff; }
-  #chehra { position: relative; width: 260px; height: 260px; margin: 16px auto; }
-  #photo, #clip { width: 260px; height: 260px; object-fit: cover; border-radius: 50%; transition: transform 0.15s; }
-  #clip { display: none; }
-  #mooh { position: absolute; left: 50%; bottom: 40px; width: 50px; height: 6px; margin-left: -25px; background: #5a1a1a; border-radius: 10px; transition: height 0.1s; }
-  #palak { position: absolute; left: 0; top: 0; width: 100%; height: 0; background: rgba(230,200,170,0.95); border-radius: 50% 50% 0 0; transition: height 0.08s; }
-  textarea { width: 90%; height: 80px; font-size: 16px; padding: 8px; }
-  select { font-size: 16px; margin: 6px; max-width: 90%; }
-  button { font-size: 16px; padding: 10px 18px; margin: 6px; border: none; border-radius: 8px; background: #6b3fd4; color: white; }
+body {
+  margin: 0;
+  background: black;
+  color: white;
+  font-family: Arial, sans-serif;
+  overflow: hidden;
+}
+
+video, #template {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+video {
+  opacity: 0;
+  transition: opacity 250ms ease;
+}
+
+video.active {
+  opacity: 1;
+}
+
+#controls {
+  position: fixed;
+  bottom: 25px;
+  width: 100%;
+  text-align: center;
+  z-index: 10;
+}
+
+#mic {
+  width: 75px;
+  height: 75px;
+  border-radius: 50%;
+  border: 2px solid white;
+  background: #222a;
+  color: white;
+  font-size: 32px;
+}
+
+#mic.listening {
+  background: red;
+}
+
+#status {
+  padding: 15px;
+  text-shadow: 1px 1px 5px black;
+}
+
+#language {
+  position: fixed;
+  top: 20px;
+  right: 15px;
+  z-index: 10;
+  padding: 8px;
+  border-radius: 10px;
+}
 </style>
 </head>
+
 <body>
-<h2>ज्योति अवतार</h2>
 
-फोटो चुनें: <input type='file' id='fotoChuno' accept='image/*'><br>
-वीडियो चुनें: <input type='file' id='videoChuno' accept='video/*'><br>
-आवाज़: <select id='awaazChuno'></select>
+<img id="template" src="normal.webp" alt="Avatar Jyoti">
 
-<div id='chehra'>
-  <img id='photo' src='' alt='आपकी फोटो'>
-  <video id='clip' muted loop playsinline></video>
-  <div id='palak'></div>
-  <div id='mooh'></div>
+<video id="videoA" muted playsinline preload="auto"></video>
+<video id="videoB" muted playsinline preload="auto"></video>
+
+<select id="language">
+  <option value="hi-IN">हिंदी</option>
+  <option value="or-IN">ଓଡ଼ିଆ</option>
+  <option value="en-IN">English</option>
+  <option value="bn-IN">বাংলা</option>
+  <option value="ta-IN">தமிழ்</option>
+  <option value="te-IN">తెలుగు</option>
+  <option value="mr-IN">मराठी</option>
+  <option value="gu-IN">ગુજરાતી</option>
+  <option value="kn-IN">ಕನ್ನಡ</option>
+  <option value="ml-IN">മലയാളം</option>
+  <option value="pa-IN">ਪੰਜਾਬੀ</option>
+  <option value="ur-IN">اردو</option>
+</select>
+
+<div id="controls">
+  <div id="status">नमस्कार! माइक दबाकर बोलिए।</div>
+  <button id="mic" aria-label="Microphone">🎙️</button>
 </div>
 
-<textarea id='likho' placeholder='यहाँ लिखें या कॉपी-पेस्ट करें'></textarea><br>
-<button onclick="bolo(document.getElementById('likho').value)">बोलो</button>
-<button onclick='sawalJawab()'>सवाल-जवाब</button>
-<button onclick='ruko()'>रुको</button>
-<p id='sthiti'></p>
-
 <script>
-const photo = document.getElementById('photo');
-const clip = document.getElementById('clip');
-const mooh = document.getElementById('mooh');
-const palak = document.getElementById('palak');
-const sthiti = document.getElementById('sthiti');
-const awaazChuno = document.getElementById('awaazChuno');
-let moohTimer = null;
-let haiVideo = false;
-let awaazList = [];
 
-document.getElementById('fotoChuno').addEventListener('change', function (e) {
-  if (e.target.files[0]) photo.src = URL.createObjectURL(e.target.files[0]);
-});
+const API_ENDPOINT = "/api/chat";
 
-document.getElementById('videoChuno').addEventListener('change', function (e) {
-  if (!e.target.files[0]) return;
-  clip.src = URL.createObjectURL(e.target.files[0]);
-  clip.muted = true;
-  clip.loop = true;
-  clip.load();
-  haiVideo = true;
-  mooh.style.display = 'none';
-  palak.style.display = 'none';
-});
+const EMOTIONS = [
+  "normal", "namaste", "smile", "laugh",
+  "surprise", "think", "serious", "sad",
+  "angry", "yes", "no", "bye", "shy",
+  "worried", "excited", "tired", "thanks",
+  "sorry", "confused", "custom"
+];
 
-function awaazBharo() {
-  awaazList = speechSynthesis.getVoices().filter(function (v) {
-    return v.lang.toLowerCase().replace('_', '-').indexOf('hi') === 0;
+const SYSTEM_PROMPT = `
+You are Avatar Jyoti.
+Reply in the user's language.
+Use polite, affectionate, respectful
+and gently romantic language.
+Keep replies within 2-3 sentences.
+Choose one emotion from:
+${EMOTIONS.join(", ")}.
+
+Return JSON:
+{
+  "answer": "Your answer",
+  "emotion": "smile",
+  "language": "hi-IN"
+}
+`;
+
+const videos = [
+  document.getElementById("videoA"),
+  document.getElementById("videoB")
+];
+
+const template = document.getElementById("template");
+const mic = document.getElementById("mic");
+const status = document.getElementById("status");
+const language = document.getElementById("language");
+
+let active = 0;
+let busy = false;
+let listening = false;
+let recognition = null;
+let generation = 0;
+let session = 0;
+let controller = null;
+let queue = Promise.resolve();
+
+function setStatus(text) {
+  status.textContent = text;
+}
+
+function showTemplate(emotion) {
+  template.onerror = () => {
+    template.onerror = null;
+    template.src = "normal.webp";
+  };
+  template.src = emotion + ".webp";
+}
+
+function loadVideo(video, emotion, loop) {
+  return new Promise((resolve, reject) => {
+
+    function finish(error) {
+      clearTimeout(timer);
+      video.oncanplay = null;
+      video.onerror = null;
+      error ? reject(error) : resolve();
+    }
+
+    const timer = setTimeout(
+      () => finish(new Error("Timeout")), 7000
+    );
+
+    video.pause();
+    video.onended = null;
+    video.loop = loop;
+    video.muted = true;
+    video.poster = emotion + ".webp";
+
+    video.oncanplay = () => finish();
+    video.onerror = () =>
+      finish(new Error("Missing video"));
+
+    video.src = emotion + ".mp4";
+    video.load();
   });
-  awaazChuno.innerHTML = '';
-  awaazList.forEach(function (v, i) {
-    const o = document.createElement('option');
-    o.value = i;
-    o.textContent = v.name;
-    awaazChuno.appendChild(o);
-  });
+}
+
+function playEmotion(emotion, loop = true) {
+  const id = ++generation;
+
+  queue = queue.catch(() => {}).then(
+    () => switchVideo(emotion, loop, id)
+  );
+
+  return queue;
+}
+
+async function switchVideo(emotion, loop, id) {
+
+  if (document.hidden || id !== generation)
+    return null;
+
+  if (!EMOTIONS.includes(emotion))
+    emotion = "normal";
+
+  const old = videos[active];
+  const nextIndex = 1 - active;
+  const next = videos[nextIndex];
+
   try {
-    const yaad = localStorage.getItem('awaaz');
-    if (yaad !== null && awaazList[yaad]) awaazChuno.value = yaad;
-  } catch (err) {}
-}
-speechSynthesis.onvoiceschanged = awaazBharo;
-awaazBharo();
 
-awaazChuno.addEventListener('change', function () {
-  try { localStorage.setItem('awaaz', awaazChuno.value); } catch (err) {}
+    await loadVideo(next, emotion, loop);
+
+  } catch {
+
+    emotion = "normal";
+
+    try {
+      await loadVideo(next, "normal", true);
+    } catch {
+      showTemplate("normal");
+      return null;
+    }
+  }
+
+  if (document.hidden || id !== generation)
+    return null;
+
+  try {
+    await next.play();
+  } catch {
+    showTemplate(emotion);
+    return null;
+  }
+
+  if (document.hidden || id !== generation) {
+    next.pause();
+    return null;
+  }
+
+  showTemplate(emotion);
+
+  next.classList.add("active");
+  old.classList.remove("active");
+
+  active = nextIndex;
+
+  await new Promise(r => setTimeout(r, 260));
+
+  old.pause();
+  old.removeAttribute("src");
+  old.load();
+
+  return next;
+}
+
+async function startAvatar() {
+
+  mic.disabled = true;
+
+  const video = await playEmotion("namaste", false);
+
+  if (video && !video.loop && !video.ended) {
+
+    video.onended = () => {
+      playEmotion("normal", true);
+    };
+
+  } else {
+
+    playEmotion("normal", true);
+  }
+
+  mic.disabled = false;
+}
+
+function speak(text, lang) {
+
+  return new Promise(resolve => {
+
+    if (!("speechSynthesis" in window)) {
+      resolve();
+      return;
+    }
+
+    speechSynthesis.cancel();
+
+    const speech = new SpeechSynthesisUtterance(text);
+
+    speech.lang = lang || language.value;
+    speech.rate = 0.95;
+    speech.pitch = 1.05;
+    speech.volume = 1;
+
+    const voices = speechSynthesis.getVoices();
+
+    const voice = voices.find(v =>
+      v.lang === speech.lang
+    ) || voices.find(v =>
+      v.lang.split("-")[0] === speech.lang.split("-")[0]
+    );
+
+    if (voice) speech.voice = voice;
+
+    const timer = setTimeout(() => {
+      speechSynthesis.cancel();
+      resolve();
+    }, 60000);
+
+    function finish() {
+      clearTimeout(timer);
+      resolve();
+    }
+
+    speech.onend = finish;
+    speech.onerror = finish;
+
+    speechSynthesis.speak(speech);
+  });
+}
+
+async function askAI(question) {
+
+  const request = new AbortController();
+  controller = request;
+
+  const timer = setTimeout(
+    () => request.abort(), 30000
+  );
+
+  try {
+
+    const response = await fetch(API_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      signal: request.signal,
+      body: JSON.stringify({
+        question: question,
+        system: SYSTEM_PROMPT,
+        language: language.value,
+        emotions: EMOTIONS
+      })
+    });
+
+    if (!response.ok)
+      throw new Error("API error");
+
+    return await response.json();
+
+  } finally {
+
+    clearTimeout(timer);
+
+    if (controller === request)
+      controller = null;
+  }
+}
+
+async function handleQuestion(question) {
+
+  if (busy || !question.trim()) return;
+
+  const id = ++session;
+
+  busy = true;
+  mic.disabled = true;
+
+  setStatus("सोच रही हूँ...");
+  playEmotion("think");
+
+  try {
+
+    const result = await askAI(question);
+
+    if (id !== session || document.hidden)
+      return;
+
+    if (!result.answer)
+      throw new Error("Empty answer");
+
+    const emotion = EMOTIONS.includes(result.emotion)
+      ? result.emotion : "normal";
+
+    setStatus(result.answer);
+
+    await Promise.all([
+      playEmotion(emotion),
+      speak(result.answer, result.language)
+    ]);
+
+  } catch {
+
+    if (id !== session || document.hidden)
+      return;
+
+    const message =
+      "क्षमा कीजिए, अभी AI से संपर्क नहीं हो पाया।";
+
+    setStatus(message);
+
+    await Promise.all([
+      playEmotion("sorry"),
+      speak(message, "hi-IN")
+    ]);
+
+  } finally {
+
+    if (id === session) {
+
+      busy = false;
+      mic.disabled = false;
+
+      if (!document.hidden) {
+        playEmotion("normal");
+        setStatus("आगे बोलिए...");
+      }
+    }
+  }
+}
+
+const SpeechRecognition =
+  window.SpeechRecognition ||
+  window.webkitSpeechRecognition;
+
+if (SpeechRecognition) {
+
+  recognition = new SpeechRecognition();
+
+  recognition.continuous = false;
+  recognition.interimResults = false;
+
+  recognition.onstart = () => {
+
+    listening = true;
+    mic.classList.add("listening");
+    setStatus("सुन रही हूँ...");
+  };
+
+  recognition.onresult = event => {
+
+    const question =
+      event.results[0][0].transcript;
+
+    handleQuestion(question);
+  };
+
+  recognition.onend = () => {
+
+    listening = false;
+    mic.classList.remove("listening");
+  };
+
+  recognition.onerror = event => {
+
+    listening = false;
+    mic.classList.remove("listening");
+
+    if (event.error === "not-allowed" ||
+        event.error === "service-not-allowed") {
+
+      setStatus(
+        "Chrome की साइट सेटिंग में माइक्रोफोन की अनुमति दें।"
+      );
+
+    } else if (event.error !== "aborted") {
+
+      setStatus("आवाज पहचान नहीं हुई। फिर बोलिए।");
+    }
+  };
+}
+
+mic.onclick = () => {
+
+  if (busy) return;
+
+  if (!recognition) {
+    setStatus("कृपया समर्थित Chrome ब्राउज़र इस्तेमाल करें।");
+    return;
+  }
+
+  if (listening) {
+    recognition.stop();
+    return;
+  }
+
+  recognition.lang = language.value;
+
+  try {
+    recognition.start();
+  } catch {
+    setStatus("माइक दोबारा दबाइए।");
+  }
+};
+
+function suspendApp() {
+
+  generation++;
+  session++;
+
+  if (controller)
+    controller.abort();
+
+  videos.forEach(video => video.pause());
+
+  if (recognition)
+    recognition.abort();
+
+  if ("speechSynthesis" in window)
+    speechSynthesis.cancel();
+
+  busy = false;
+  listening = false;
+
+  mic.disabled = false;
+  mic.classList.remove("listening");
+}
+
+document.addEventListener("visibilitychange", () => {
+
+  if (document.hidden) {
+
+    suspendApp();
+
+  } else {
+
+    playEmotion("normal");
+    setStatus("माइक दबाकर बोलिए।");
+  }
 });
 
-setInterval(function () {
-  palak.style.height = '40px';
-  setTimeout(function () { palak.style.height = '0'; }, 120);
-}, 3500);
+window.addEventListener("pagehide", suspendApp);
 
-function shuru() {
-  if (haiVideo) {
-    photo.style.display = 'none';
-    clip.style.display = 'block';
-    clip.muted = true;
-    clip.loop = true;
-    clip.play().catch(function () {});
-  } else {
-    clearInterval(moohTimer);
-    moohTimer = setInterval(function () {
-      mooh.style.height = (6 + Math.random() * 22) + 'px';
-      photo.style.transform = 'rotate(' + (Math.random() * 3 - 1.5) + 'deg)';
-    }, 120);
-  }
-}
+startAvatar();
 
-function band() {
-  clearInterval(moohTimer);
-  mooh.style.height = '6px';
-  photo.style.transform = 'rotate(0deg)';
-  if (haiVideo) {
-    clip.pause();
-    clip.currentTime = 0;
-    clip.style.display = 'none';
-    photo.style.display = 'block';
-  }
-}
-
-function bolo(text) {
-  if (!text) return;
-  speechSynthesis.cancel();
-  const awaaz = new SpeechSynthesisUtterance(text);
-  awaaz.lang = 'hi-IN';
-  const chuni = awaazList[awaazChuno.value];
-  if (chuni) awaaz.voice = chuni;
-  awaaz.onstart = shuru;
-  awaaz.onend = band;
-  awaaz.onerror = band;
-  speechSynthesis.speak(awaaz);
-}
-
-function ruko() {
-  speechSynthesis.cancel();
-  band();
-}
-
-function sawalJawab() {
-  const Sunna = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Sunna) { sthiti.textContent = 'इस ब्राउज़र में सुनने की सुविधा नहीं है'; return; }
-  bolo('क्या कहना है, बोलिए');
-  setTimeout(function () {
-    const sunne = new Sunna();
-    sunne.lang = 'hi-IN';
-    sthiti.textContent = 'सुन रहा हूँ...';
-    sunne.onresult = async function (e) {
-      const sawal = e.results[0][0].transcript;
-      sthiti.textContent = 'आपने कहा: ' + sawal;
-      try {
-        const r = await fetch('/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sawal: sawal })
-        });
-        const data = await r.json();
-        bolo(data.jawab);
-      } catch (err) {
-        sthiti.textContent = 'जवाब नहीं मिला';
-      }
-    };
-    sunne.start();
-  }, 2000);
-}
 </script>
 </body>
 </html>
