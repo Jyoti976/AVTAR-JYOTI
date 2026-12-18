@@ -1,282 +1,121 @@
 <!DOCTYPE html>
 <html lang="hi">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>अवतार ज्योति</title>
 <style>
-  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:system-ui,sans-serif}
-  video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s}
-  video.on{opacity:1}
-  #msg{position:fixed;left:24px;right:24px;top:50%;transform:translateY(-50%);z-index:5;
-       color:#fff;background:rgba(40,12,30,.75);padding:18px;border-radius:18px;
-       text-align:center;font-size:18px;line-height:1.6}
-  #msg:empty{display:none}
+  body { margin:0; font-family:sans-serif; background:#111; color:#fff; text-align:center; }
+  #stage { width:100%; max-width:420px; margin:0 auto; }
+  #photo, #clip { width:100%; display:block; border-radius:12px; }
+  #clip { display:none; }
+  textarea { width:90%; height:80px; margin-top:12px; font-size:16px; }
+  button { margin:8px 4px; padding:12px 18px; font-size:16px; border:0; border-radius:8px; background:#2a7; color:#fff; }
+  #status { margin:8px; color:#9cf; }
 </style>
 </head>
 <body>
-<video muted playsinline preload="auto"></video>
-<video muted playsinline preload="auto"></video>
-<div id="msg">शुरू करने के लिए स्क्रीन को एक बार छुइए</div>
+<h2>अवतार ज्योति</h2>
+<div id="stage">
+  <img id="photo" src="photo.jpg" alt="ज्योति">
+  <video id="clip" src="clip.mp4" muted loop playsinline></video>
+</div>
+<div id="status">तैयार</div>
+<textarea id="text" placeholder="यहाँ लिखिए या चिपकाइए"></textarea><br>
+<button onclick="speakText(document.getElementById('text').value)">बोलो</button>
+<button onclick="askQuestion()">सवाल पूछो</button>
+<button onclick="stopAll()">रुको</button>
 
 <script>
-/* ===== बदलाव यहीं कीजिए ===== */
-const CONFIG = {
-  chatModel: "gpt-6-luna",
-  sttModel:  "gpt-transcribe",
-  // 20वाँ भाव "love" रखा है, अपनी फ़ाइल के नाम से बदल लीजिए
-  moods: ["normal","namaste","smile","laugh","surprise","think","serious","sad","angry",
-          "yes","no","bye","shy","worried","excited","tired","thanks","sorry","confused","love"]
-};
-const PROMPT = `तुम "ज्योति" नाम की अवतार हो।
-जवाब उसी भाषा और लिपि में दो जिसमें सवाल पूछा गया है।
-जवाब दो से तीन छोटे वाक्य का हो। अंदाज़ मीठा, प्यार भरा, हल्का रोमांटिक, थोड़ी शायरी और हल्का मज़ाक। भाषा शालीन और आदर वाली रहे।
-हर जवाब की शुरुआत भाव के टैग से करो, जैसे [smile]. भाव सिर्फ़ इस सूची से: ${CONFIG.moods.join(", ")}.
-अगर सामने वाला बातचीत ख़त्म करे (बाय, अलविदा, मैं रखता हूँ, फिर मिलते हैं, किसी भी भाषा में), तो टैग [bye] दो और छोटा प्यार भरा विदाई वाक्य बोलो।`;
-/* ============================ */
+const API_KEY = "यहाँ अपनी OpenAI API key डालिए";
+const photo = document.getElementById('photo');
+const clip = document.getElementById('clip');
+const statusBox = document.getElementById('status');
 
-const msg = document.getElementById("msg");
-const vids = [...document.querySelectorAll("video")];
-let front = 0, clipNo = 0;
-let running = false, session = 0;
-let stream, actx, analyser, recorder, timer, abort;
-let history = [];
+let maleVoice = null;
 
-const say = t => msg.textContent = t || "";
-const getKey = () => localStorage.getItem("jyoti_key");
+function pickVoice() {
+  const voices = speechSynthesis.getVoices();
+  const hindi = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith('hi'));
+  maleVoice = hindi.find(v => /male|पुरुष/i.test(v.name) && !/female/i.test(v.name))
+           || hindi.find(v => /hid-in-x-hie|hi-in-x-hid|hic|hid/i.test(v.name))
+           || hindi[0] || null;
+}
+speechSynthesis.onvoiceschanged = pickVoice;
+pickVoice();
 
-/* ---------- वीडियो ---------- */
-function show(name, loop = true, onEnd) {
-  const id = ++clipNo;
-  const v = vids[1 - front], old = vids[front];
-  v.onended = null;
-  v.loop = loop;
-  v.onerror = () => {
-    if (id !== clipNo) return;
-    if (name !== "normal") show("normal");
-    if (onEnd) onEnd();
-  };
-  v.onplaying = () => {
-    if (id !== clipNo) return;
-    v.onplaying = null;
-    v.classList.add("on");
-    old.classList.remove("on");
-    front = vids.indexOf(v);
-    setTimeout(() => { if (id === clipNo) old.pause(); }, 350);
-  };
-  if (onEnd) v.onended = () => { if (id === clipNo) onEnd(); };
-  if (v.getAttribute("src") !== name + ".mp4") v.src = name + ".mp4";
-  else v.currentTime = 0;
-  v.play().catch(() => {});
+function startFace() {
+  photo.style.display = 'none';
+  clip.style.display = 'block';
+  clip.muted = true;
+  clip.loop = true;
+  clip.play().catch(() => {});
 }
 
-/* ---------- शुरू ---------- */
-document.body.addEventListener("click", () => {
-  if (running) return;
-  if (!getKey()) {
-    const k = prompt("अपनी OpenAI API चाबी डालिए (सिर्फ़ इसी फ़ोन में सेव होगी)");
-    if (k && k.trim()) { localStorage.setItem("jyoti_key", k.trim()); say("चाबी सेव हो गई। एक बार फिर छुइए।"); }
-    return;
-  }
-  start();
-});
-
-function start() {
-  running = true;
-  const s = ++session;
-  say("");
-  actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-  actx.resume();
-  speechSynthesis.speak(new SpeechSynthesisUtterance(" "));
-  show("namaste", false, () => {
-    if (s !== session) return;
-    show("normal");
-    openMic(s);
-  });
+function stopFace() {
+  clip.pause();
+  clip.currentTime = 0;
+  clip.style.display = 'none';
+  photo.style.display = 'block';
 }
 
-async function openMic(s) {
-  try {
-    const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    if (s !== session) { st.getTracks().forEach(t => t.stop()); return; }
-    stream = st;
-    analyser = actx.createAnalyser();
-    analyser.fftSize = 1024;
-    actx.createMediaStreamSource(stream).connect(analyser);
-    listen();
-  } catch (e) {
-    running = false;
-    say("माइक की अनुमति नहीं मिली। ब्राउज़र में पते के पास वाले निशान को दबाइए → Permissions → Microphone → Allow। फिर पेज दोबारा खोलिए।");
-  }
-}
-
-/* ---------- सुनना ---------- */
-function listen() {
-  if (!running || !stream) return;
-  const s = session;
-  stream.getTracks().forEach(t => t.enabled = true);
-  const buf = new Float32Array(analyser.fftSize);
-  let chunks = [], heard = 0, quiet = 0, total = 0, noise = 0.01;
-  recorder = new MediaRecorder(stream);
-  const rec = recorder;
-  rec.ondataavailable = e => chunks.push(e.data);
-  rec.onstop = () => {
-    if (s !== session) return;
-    if (heard >= 3) answer(new Blob(chunks, { type: rec.mimeType }), s);
-    else listen();
-  };
-  rec.start();
-  clearInterval(timer);
-  timer = setInterval(() => {
-    analyser.getFloatTimeDomainData(buf);
-    const level = Math.sqrt(buf.reduce((a, x) => a + x * x, 0) / buf.length);
-    total++;
-    if (level > Math.max(0.025, noise * 3)) { heard++; quiet = 0; }
-    else { quiet++; noise = noise * 0.95 + level * 0.05; }
-    const finished = heard >= 3 && quiet >= 12;      // 1.2 सेकंड चुप्पी
-    const tooLong = total >= 250;                    // 25 सेकंड
-    const idle = heard < 3 && total >= 80;           // कोई नहीं बोला
-    if (finished || tooLong || idle) { clearInterval(timer); rec.stop(); }
-  }, 100);
-}
-
-/* ---------- जवाब ---------- */
-async function api(path, options) {
-  const r = await fetch("https://api.openai.com/v1/" + path, {
-    ...options,
-    signal: abort.signal,
-    headers: { Authorization: "Bearer " + getKey(), ...(options.headers || {}) }
-  });
-  if (!r.ok) {
-    const err = new Error((await r.json().catch(() => ({}))).error?.message || r.statusText);
-    err.status = r.status;
-    throw err;
-  }
-  return r;
-}
-
-async function answer(blob, s) {
-  stream.getTracks().forEach(t => t.enabled = false);   // अपनी आवाज़ न सुने
-  abort = new AbortController();
-  let pending = 0, done = false, mood = null, text = "", buffer = "", spoken = "";
-
-  const finish = () => {
-    if (s !== session || !done || pending > 0) return;
-    if (mood === "bye") return stop("फिर बात करने के लिए स्क्रीन को छुइए");
-    show("normal");
-    listen();
-  };
-  const speak = line => {
-    line = line.trim();
-    if (!line) return;
-    pending++;
-    const u = new SpeechSynthesisUtterance(line);
-    u.lang = language(line);
-    const voice = speechSynthesis.getVoices().find(v => v.lang.replace("_", "-").startsWith(u.lang.slice(0, 2)));
-    if (voice) u.voice = voice;
-    let ended = false;
-    const end = () => { if (ended) return; ended = true; clearTimeout(safety); pending--; finish(); };
-    const safety = setTimeout(end, 4000 + line.length * 150);
-    u.onend = u.onerror = end;
-    if (spoken === "") show(mood || "normal");
-    spoken += line;
-    speechSynthesis.speak(u);
-  };
-
-  try {
-    const form = new FormData();
-    form.append("model", CONFIG.sttModel);
-    form.append("file", blob, blob.type.includes("mp4") ? "a.mp4" : "a.webm");
-    const heard = (await (await api("audio/transcriptions", { method: "POST", body: form })).json()).text?.trim();
-    if (s !== session) return;
-    if (!heard) return listen();
-    history.push({ role: "user", content: heard });
-    history = history.slice(-9);
-
-    const res = await api("chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: CONFIG.chatModel, stream: true,
-        messages: [{ role: "system", content: PROMPT }, ...history] })
-    });
-    const reader = res.body.getReader(), dec = new TextDecoder();
-    let raw = "";
-    while (true) {
-      const { value, done: end } = await reader.read();
-      if (s !== session) return;
-      if (end) break;
-      raw += dec.decode(value, { stream: true });
-      const lines = raw.split("\n");
-      raw = lines.pop();
-      for (const l of lines) {
-        if (!l.startsWith("data: ") || l.includes("[DONE]")) continue;
-        const piece = JSON.parse(l.slice(6)).choices?.[0]?.delta?.content || "";
-        text += piece;
-        buffer += piece;
-        if (mood === null) {
-          const m = buffer.match(/^\s*\[(\w+)\]/);
-          if (m) { mood = CONFIG.moods.includes(m[1]) ? m[1] : "normal"; buffer = buffer.slice(m[0].length); }
-          else if (buffer.length > 25) mood = "normal";
-          else continue;
-        }
-        let cut;
-        while ((cut = buffer.search(/[।?!.\n]/)) >= 0) {
-          speak(buffer.slice(0, cut + 1));
-          buffer = buffer.slice(cut + 1);
-        }
-      }
-    }
-    speak(buffer.replace(/^\s*\[\w+\]/, ""));
-    history.push({ role: "assistant", content: text });
-    done = true;
-    finish();
-  } catch (e) {
-    if (s !== session) return;
-    if (e.status === 401) { localStorage.removeItem("jyoti_key"); return stop("चाबी गलत है। स्क्रीन छूकर दोबारा डालिए।"); }
-    stop("गड़बड़ हुई: " + e.message + " — स्क्रीन छूकर फिर कोशिश कीजिए।");
-  }
-}
-
-function language(t) {
-  const scripts = [["\u0B00-\u0B7F","or-IN"],["\u0980-\u09FF","bn-IN"],["\u0A00-\u0A7F","pa-IN"],
-    ["\u0A80-\u0AFF","gu-IN"],["\u0B80-\u0BFF","ta-IN"],["\u0C00-\u0C7F","te-IN"],
-    ["\u0C80-\u0CFF","kn-IN"],["\u0D00-\u0D7F","ml-IN"],["\u0900-\u097F","hi-IN"]];
-  // दंडा (।) कई लिपियों में एक जैसा है, इसलिए उसे हटाकर पहचानें
-  const clean = t.replace(/[\u0964\u0965]/g, "");
-  const hit = scripts.find(([r]) => new RegExp("[" + r + "]").test(clean));
-  return hit ? hit[1] : "en-IN";
-}
-
-/* ---------- रुकना ---------- */
-function stop(message) {
-  running = false;
-  session++;
-  clearInterval(timer);
-  abort?.abort();
+function speakText(text) {
+  if (!text || !text.trim()) return;
   speechSynthesis.cancel();
-  if (recorder && recorder.state !== "inactive") recorder.stop();
-  stream?.getTracks().forEach(t => t.stop());
-  stream = null;
-  show("normal");
-  say(message);
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'hi-IN';
+  if (maleVoice) { u.voice = maleVoice; u.pitch = 1; }
+  else { u.pitch = 0.6; }
+  u.rate = 1;
+  u.onstart = () => { statusBox.textContent = 'बोल रहा हूँ...'; startFace(); };
+  u.onend = () => { statusBox.textContent = 'तैयार'; stopFace(); };
+  u.onerror = () => { statusBox.textContent = 'तैयार'; stopFace(); };
+  speechSynthesis.speak(u);
 }
 
-let resumeLater = false;
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {
-    resumeLater = running;
-    if (running) stop("");
-    vids.forEach(v => v.pause());
-  } else {
-    vids[front].play().catch(() => {});
-    if (resumeLater) {
-      resumeLater = false;
-      running = true;
-      actx.resume();
-      openMic(++session);
+function stopAll() {
+  speechSynthesis.cancel();
+  stopFace();
+  statusBox.textContent = 'तैयार';
+}
+
+function askQuestion() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { statusBox.textContent = 'इस ब्राउज़र में बोलकर पूछना नहीं चलता'; return; }
+  speakText('क्या कहना है, बोलिए');
+  const wait = setInterval(() => {
+    if (!speechSynthesis.speaking) {
+      clearInterval(wait);
+      const r = new SR();
+      r.lang = 'hi-IN';
+      r.onresult = e => getAnswer(e.results[0][0].transcript);
+      r.onerror = () => { statusBox.textContent = 'सुनाई नहीं दिया'; };
+      statusBox.textContent = 'सुन रहा हूँ...';
+      r.start();
     }
+  }, 300);
+}
+
+async function getAnswer(question) {
+  statusBox.textContent = 'सोच रहा हूँ...';
+  try {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + API_KEY },
+      body: JSON.stringify({
+        model: 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: 'आप ज्योति का अवतार हैं। हिंदी में छोटे और सरल जवाब दीजिए।' },
+          { role: 'user', content: question }
+        ]
+      })
+    });
+    const data = await res.json();
+    speakText(data.choices[0].message.content);
+  } catch (err) {
+    statusBox.textContent = 'जवाब नहीं मिला';
   }
-});
+}
 </script>
 </body>
 </html>
